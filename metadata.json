@@ -1,0 +1,6 @@
+{
+  "name": "AirBridge PC",
+  "description": "Transfer photos, videos, documents, and clipboard notes wirelessly from your iPhone to your Windows PC.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
