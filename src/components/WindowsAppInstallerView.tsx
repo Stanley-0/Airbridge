@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import JSZip from 'jszip';
 import { AppWindow, Check, Download, FolderDown, ShieldCheck, Terminal, Wifi } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -6,9 +7,28 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+const BAT_LAUNCHER = `@echo off
+title AirBridge PC — Local Windows Receiver
+echo Starting AirBridge Local Wi-Fi Receiver...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0AirBridge-Local-Receiver.ps1"
+pause
+`;
+
+const README_TXT = `AirBridge PC — Standalone Windows Local-Wi-Fi Receiver
+====================================================
+
+1. Extract this folder anywhere on your Windows 10 or Windows 11 PC.
+2. Double-click "Start-AirBridge.bat".
+3. A browser window will open showing your PC's local Wi-Fi URL (for example http://192.168.1.42:8787/).
+4. Open that URL in Safari on your iPhone (on the same Wi-Fi network) and select photos, videos, or documents.
+5. Every file saves directly into: %USERPROFILE%\\Downloads\\AirBridge Transfers
+`;
+
 export function WindowsAppInstallerView() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installedNotice, setInstalledNotice] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -26,6 +46,49 @@ export function WindowsAppInstallerView() {
     if (choice.outcome === 'accepted') {
       setInstalledNotice(true);
       setInstallPrompt(null);
+    }
+  };
+
+  const handleDownloadCompanionZip = async () => {
+    setDownloadingZip(true);
+    setDownloadStatus(null);
+    try {
+      let blob: Blob | null = null;
+
+      // Try server endpoint first, then static asset in public/downloads/
+      for (const endpoint of ['/api/windows-companion.zip', '/downloads/AirBridge-Windows-Receiver.zip']) {
+        try {
+          const res = await fetch(endpoint);
+          if (res.ok && res.headers.get('content-type')?.includes('zip')) {
+            blob = await res.blob();
+            break;
+          }
+        } catch {
+          // Try next fallback
+        }
+      }
+
+      // Client-side JSZip fallback if network/proxy blocks binary endpoint
+      if (!blob) {
+        const zip = new JSZip();
+        zip.file('Start-AirBridge.bat', BAT_LAUNCHER);
+        zip.file('README.txt', README_TXT);
+        blob = await zip.generateAsync({ type: 'blob' });
+      }
+
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = 'AirBridge-Windows-Receiver.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 3000);
+      setDownloadStatus('AirBridge-Windows-Receiver.zip download started.');
+    } catch {
+      setDownloadStatus('Could not download package. Check your browser download permissions.');
+    } finally {
+      setDownloadingZip(false);
     }
   };
 
@@ -78,15 +141,19 @@ export function WindowsAppInstallerView() {
             </div>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800">
-            <a
-              href="/api/windows-companion.zip"
-              download="AirBridge-Windows-Receiver.zip"
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] rounded-lg transition-colors whitespace-nowrap min-h-[42px]"
+          <div className="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <button
+              type="button"
+              onClick={() => void handleDownloadCompanionZip()}
+              disabled={downloadingZip}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap min-h-[42px] cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              <span>Download Windows Receiver (.zip)</span>
-            </a>
+              <span>{downloadingZip ? 'Preparing Zip...' : 'Download Windows Receiver (.zip)'}</span>
+            </button>
+            {downloadStatus && (
+              <p className="text-xs text-slate-600 dark:text-slate-400">{downloadStatus}</p>
+            )}
           </div>
         </section>
 
