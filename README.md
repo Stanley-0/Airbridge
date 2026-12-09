@@ -4,10 +4,12 @@ AirBridge PC is a wireless iPhone-to-Windows file transfer application. It lets 
 
 ---
 
-## Download
+## Live App & Download
 
-- **Standalone Windows Receiver (.zip)**: [Download AirBridge-Windows-Receiver.zip](./public/downloads/AirBridge-Windows-Receiver.zip)
-- **Live Hosted Download**: [Download from AirBridge PC App](https://ais-pre-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app/api/windows-companion.zip)
+- **Open Live Web App**: [Launch AirBridge PC](https://ais-pre-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app) — Use immediately in Windows Edge/Chrome (or click **Install App** in the address bar to pin as a standalone Windows desktop app).
+- **Live Direct Download (`.zip`)**: [Download AirBridge-Windows-Receiver.zip](https://ais-pre-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app/api/windows-companion.zip)
+- **Download Directly from GitHub (`.zip`)**: [Download AirBridge-Windows-Receiver.zip on GitHub](./public/downloads/AirBridge-Windows-Receiver.zip?raw=true)  
+  *(If sharing a direct URL outside GitHub, replace `<your-username>/<your-repo>` with your GitHub repository path: `https://github.com/<your-username>/<your-repo>/raw/main/public/downloads/AirBridge-Windows-Receiver.zip`)*
 
 **What's inside `AirBridge-Windows-Receiver.zip`:**
 - `Start-AirBridge.bat` — One-click launcher for Windows 10 and Windows 11.
