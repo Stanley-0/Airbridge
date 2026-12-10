@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clipboard,
+  Download,
   File as FileIcon,
   Image as ImageIcon,
   Laptop,
@@ -33,7 +34,7 @@ interface IphoneSenderViewProps {
 export function IphoneSenderView({ initialCode, onSwitchToPc }: IphoneSenderViewProps) {
   const [codeInput, setCodeInput] = useState(initialCode);
   const [activeCode, setActiveCode] = useState(/^\d{6}$/.test(initialCode) ? initialCode : '');
-  const [activeTab, setActiveTab] = useState<'files' | 'notes'>('files');
+  const [activeTab, setActiveTab] = useState<'files' | 'inbox' | 'notes'>('files');
   const [localUploads, setLocalUploads] = useState<LocalUploadItem[]>([]);
   const [noteInput, setNoteInput] = useState('');
   const [noteSentFeedback, setNoteSentFeedback] = useState(false);
@@ -82,6 +83,7 @@ export function IphoneSenderView({ initialCode, onSwitchToPc }: IphoneSenderView
       xhr.setRequestHeader('X-File-Size', String(file.size));
       xhr.setRequestHeader('X-File-Type', file.type || 'application/octet-stream');
       xhr.setRequestHeader('X-Device-Name', getFriendlyDeviceName('phone'));
+      xhr.setRequestHeader('X-Sender-Role', 'phone');
 
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) {
@@ -254,28 +256,41 @@ export function IphoneSenderView({ initialCode, onSwitchToPc }: IphoneSenderView
       </header>
 
       <main className="flex-1 w-full max-w-2xl mx-auto px-4 pt-5 space-y-5">
-        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl">
+        <div className="grid grid-cols-3 gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl">
           <button
             type="button"
             onClick={() => setActiveTab('files')}
-            className={`min-h-[44px] text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[44px] text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap px-2 cursor-pointer ${
               activeTab === 'files'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            Send Photos & Files
+            Send to PC
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('inbox')}
+            className={`min-h-[44px] text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap px-2 cursor-pointer ${
+              activeTab === 'inbox'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {transfers.some((t) => t.senderRole === 'pc')
+              ? `From PC (${transfers.filter((t) => t.senderRole === 'pc').length})`
+              : 'From PC'}
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('notes')}
-            className={`min-h-[44px] text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[44px] text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap px-2 cursor-pointer ${
               activeTab === 'notes'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            Clipboard & Links
+            Notes
           </button>
         </div>
 
@@ -286,14 +301,76 @@ export function IphoneSenderView({ initialCode, onSwitchToPc }: IphoneSenderView
           </div>
         )}
 
-        {activeTab === 'files' ? (
+        {activeTab === 'inbox' ? (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Files Sent from Windows PC
+              </h2>
+              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {transfers.filter((t) => t.senderRole === 'pc').length} items
+              </span>
+            </div>
+
+            {transfers.filter((t) => t.senderRole === 'pc').length === 0 ? (
+              <div className="px-6 py-12 text-center">
+                <Download className="w-9 h-9 text-slate-400 mx-auto mb-3" />
+                <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  No files from your PC yet
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto leading-relaxed">
+                  Click Send to iPhone or drop files on your Windows PC window to download them here.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {transfers
+                  .filter((t) => t.senderRole === 'pc')
+                  .map((file) => {
+                    const pct =
+                      file.size > 0
+                        ? Math.min(100, Math.round((file.bytesReceived / file.size) * 100))
+                        : 0;
+                    const ready = file.status === 'ready' || file.status === 'saved';
+
+                    return (
+                      <div key={file.id} className="px-5 py-3.5 flex items-center gap-3.5">
+                        <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                          {renderCategoryIcon(file.mimeType, file.name)}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {file.name}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
+                            {formatBytes(file.size)} ·{' '}
+                            {ready ? formatTime(file.createdAt) : `Receiving ${pct}%`}
+                          </div>
+                        </div>
+                        {ready && (
+                          <a
+                            href={`/api/sessions/${activeCode}/files/${file.id}`}
+                            download={file.name}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] rounded-xl min-h-[40px] whitespace-nowrap shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Save</span>
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'files' ? (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Sent to Windows PC
               </h2>
               <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                {localUploads.length + transfers.length} items
+                {localUploads.length} items
               </span>
             </div>
 

@@ -143,156 +143,723 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000);
 
+function getLocalLanIps(): string[] {
+  const nets = os.networkInterfaces();
+  const candidates: Array<{ address: string; priority: number }> = [];
+
+  for (const [ifaceName, addrs] of Object.entries(nets)) {
+    if (!addrs) continue;
+    const lowerName = ifaceName.toLowerCase();
+    if (
+      lowerName.includes('vethernet') ||
+      lowerName.includes('wsl') ||
+      lowerName.includes('hyper-v') ||
+      lowerName.includes('docker') ||
+      lowerName.includes('loopback')
+    ) {
+      continue;
+    }
+
+    for (const addr of addrs) {
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      if (addr.address.startsWith('169.254.')) continue;
+
+      let priority = 3;
+      if (addr.address.startsWith('192.168.')) priority = 0;
+      else if (addr.address.startsWith('10.')) priority = 1;
+      else if (/^172\.(1[6-9]|2\d|3[01])\./.test(addr.address)) priority = 2;
+
+      if (lowerName.includes('wi-fi') || lowerName.includes('wifi') || lowerName.includes('wlan')) {
+        priority -= 0.5;
+      }
+      candidates.push({ address: addr.address, priority });
+    }
+  }
+
+  candidates.sort((a, b) => a.priority - b.priority);
+  return Array.from(new Set(candidates.map((c) => c.address)));
+}
+
 function generatePowerShellCompanion(): string {
-  return `# AirBridge PC — Local Wi-Fi File Receiver for Windows 10/11
-# Zero dependencies required. Uses built-in Windows .NET HttpListener.
+  return `# AirBridge PC — Standalone Local Wi-Fi File Receiver for Windows 10/11
+# Runs 100% locally on your Windows PC. Zero external installs or Admin rights required.
 
 $ErrorActionPreference = "Stop"
-$Port = 8787
 $SaveFolder = Join-Path $env:USERPROFILE "Downloads\\AirBridge Transfers"
+$OutboxFolder = Join-Path $SaveFolder "To iPhone"
 if (-not (Test-Path $SaveFolder)) {
     New-Item -ItemType Directory -Path $SaveFolder -Force | Out-Null
 }
-
-function Get-LocalIPv4 {
-    $ip = Get-NetIPAddress -AddressFamily IPv4 |
-        Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" -and $_.InterfaceAlias -notlike "*vEthernet*" } |
-        Select-Object -First 1 -ExpandProperty IPAddress
-    if (-not $ip) { $ip = "127.0.0.1" }
-    return $ip
+if (-not (Test-Path $OutboxFolder)) {
+    New-Item -ItemType Directory -Path $OutboxFolder -Force | Out-Null
 }
 
-$LocalIP = Get-LocalIPv4
-$LocalUrl = "http://$($LocalIP):$($Port)/"
-
-$Listener = New-Object System.Net.HttpListener
-$Listener.Prefixes.Add("http://+:$($Port)/")
-try {
-    $Listener.Start()
-} catch {
-    $Listener = New-Object System.Net.HttpListener
-    $Listener.Prefixes.Add("http://localhost:$($Port)/")
-    $Listener.Start()
-    $LocalUrl = "http://localhost:$($Port)/"
-    Write-Host "Notice: Run as Administrator to bind to all Wi-Fi interfaces, or allow port $Port in Windows Firewall." -ForegroundColor Yellow
+function Get-LocalWiFiIPs {
+    $ips = @()
+    try {
+        $addrs = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.IPAddress -notlike "127.*" -and
+                $_.IPAddress -notlike "169.254.*" -and
+                $_.InterfaceAlias -notlike "*vEthernet*" -and
+                $_.InterfaceAlias -notlike "*WSL*" -and
+                $_.InterfaceAlias -notlike "*Loopback*"
+            } |
+            Sort-Object -Property @{
+                Expression = {
+                    if ($_.InterfaceAlias -match "Wi-Fi|Wireless|WLAN") { 0 }
+                    elseif ($_.IPAddress -like "192.168.*") { 1 }
+                    elseif ($_.IPAddress -like "10.*") { 2 }
+                    else { 3 }
+                }
+            }
+        foreach ($a in $addrs) {
+            if ($ips -notcontains $a.IPAddress) { $ips += $a.IPAddress }
+        }
+    } catch {}
+    if ($ips.Count -eq 0) { $ips += "127.0.0.1" }
+    return $ips
 }
 
-Write-Host ""
-Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  AirBridge PC — Local Windows Receiver Running" -ForegroundColor White
-Write-Host "  Saving iPhone files directly to: $SaveFolder" -ForegroundColor Green
-Write-Host "  Open on iPhone Safari (same Wi-Fi): $LocalUrl" -ForegroundColor Cyan
-Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "Press Ctrl+C to stop the receiver." -ForegroundColor Gray
+$Port = 8787
+$Listener = $null
+foreach ($candidatePort in @(8787, 8788, 8789, 8790)) {
+    try {
+        $TryListener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Any, $candidatePort)
+        $TryListener.Start()
+        $Listener = $TryListener
+        $Port = $candidatePort
+        break
+    } catch {
+        if ($TryListener) { try { $TryListener.Stop() } catch {} }
+    }
+}
 
-Start-Process "http://localhost:$($Port)/pc"
+if (-not $Listener) {
+    Write-Host "Could not bind to ports 8787-8790. Close any other AirBridge instance and try again." -ForegroundColor Red
+    exit 1
+}
 
-$MobileHtml = @"
+$LanIPs = Get-LocalWiFiIPs
+$PrimaryIP = $LanIPs[0]
+$LocalUrl = "http://$($PrimaryIP):$($Port)/"
+$PcUrl = "http://127.0.0.1:$($Port)/pc"
+$QrScriptPath = Join-Path $PSScriptRoot "qrcode.min.js"
+$Notes = New-Object System.Collections.ArrayList
+
+function Escape-Json([string]$s) {
+    if ($null -eq $s) { return "" }
+    return $s.Replace('\\', '\\\\').Replace('"', '\\"').Replace("\`r", "").Replace("\`n", "\\n").Replace("\`t", "\\t")
+}
+
+function Get-UniqueFilePath([string]$folder, [string]$fileName) {
+    $safe = [System.IO.Path]::GetFileName($fileName)
+    foreach ($ch in [System.IO.Path]::GetInvalidFileNameChars()) {
+        $safe = $safe.Replace($ch, '_')
+    }
+    if ([string]::IsNullOrWhiteSpace($safe)) { $safe = "iphone_file_" + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+    $base = [System.IO.Path]::GetFileNameWithoutExtension($safe)
+    $ext = [System.IO.Path]::GetExtension($safe)
+    $candidate = Join-Path $folder $safe
+    $i = 1
+    while (Test-Path $candidate) {
+        $candidate = Join-Path $folder ("$base ($i)$ext")
+        $i++
+    }
+    return $candidate
+}
+
+function Send-HttpBytes($stream, [int]$statusCode, [string]$statusText, [string]$contentType, [byte[]]$bodyBytes) {
+    $header = "HTTP/1.1 $statusCode $statusText\`r\`nContent-Type: $contentType\`r\`nContent-Length: $($bodyBytes.Length)\`r\`nCache-Control: no-store\`r\`nConnection: close\`r\`n\`r\`n"
+    $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($header)
+    $stream.Write($headerBytes, 0, $headerBytes.Length)
+    if ($bodyBytes.Length -gt 0) {
+        $stream.Write($bodyBytes, 0, $bodyBytes.Length)
+    }
+    $stream.Flush()
+}
+
+function Send-HttpText($stream, [int]$statusCode, [string]$statusText, [string]$contentType, [string]$text) {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+    Send-HttpBytes $stream $statusCode $statusText $contentType $bytes
+}
+
+$MobileHtml = @'
 <!doctype html>
-<html>
+<html lang="en">
 <head>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>AirBridge PC — Send from iPhone</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 24px; background: #F4F6F9; color: #0F172A; }
-    .card { max-width: 460px; margin: 0 auto; background: #fff; border: 1px solid #E2E8F0; border-radius: 16px; padding: 24px; }
-    h1 { font-size: 20px; margin: 0 0 8px; }
-    p { font-size: 14px; color: #475569; margin: 0 0 20px; }
-    .btn { display: block; width: 100%; box-sizing: border-box; text-align: center; background: #0067C0; color: #fff; font-weight: 600; padding: 16px; border-radius: 12px; border: 0; font-size: 16px; cursor: pointer; }
-    .list { margin-top: 16px; font-size: 13px; color: #334155; }
-    .row { padding: 10px 0; border-bottom: 1px solid #E2E8F0; display: flex; justify-content: space-between; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>Send Files to Windows PC</h1>
-    <p>Files save straight into Downloads\\AirBridge Transfers over Wi-Fi.</p>
-    <input id="picker" type="file" multiple style="display:none" />
-    <button class="btn" onclick="document.getElementById('picker').click()">Select Photos, Videos, or Files</button>
-    <div id="list" class="list"></div>
-  </div>
-  <script>
-    const picker = document.getElementById('picker');
-    const list = document.getElementById('list');
-    picker.addEventListener('change', async () => {
-      for (const file of picker.files) {
-        const row = document.createElement('div');
-        row.className = 'row';
-        row.innerHTML = '<span>' + file.name + '</span><span>Uploading...</span>';
-        list.prepend(row);
-        const res = await fetch('/upload?name=' + encodeURIComponent(file.name), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: file
-        });
-        row.lastChild.textContent = res.ok ? 'Saved to PC' : 'Failed';
-      }
-      picker.value = '';
-    });
-  </script>
-</body>
-</html>
-"@
-
-$PcHtml = @"
-<!doctype html>
-<html>
-<head>
-  <title>AirBridge PC — Local Windows Receiver</title>
-  <style>
-    body { font-family: 'Segoe UI', sans-serif; margin: 0; padding: 40px; background: #F4F6F9; color: #0F172A; }
-    .wrap { max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid #E2E8F0; border-radius: 16px; padding: 32px; }
-    h1 { margin: 0 0 8px; font-size: 24px; }
-    .url { font-family: Consolas, monospace; font-size: 20px; background: #EFF6FF; color: #0067C0; padding: 14px 18px; border-radius: 10px; display: inline-block; margin: 16px 0; }
-    .note { color: #475569; font-size: 14px; line-height: 1.6; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 16px 16px 104px; background: #F4F6F9; color: #0F172A; }
+    .wrap { max-width: 520px; margin: 0 auto; }
+    .card { background: #fff; border: 1px solid #E2E8F0; border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    .sub { font-size: 13px; color: #475569; margin: 0; line-height: 1.5; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; background: #E2E8F0; padding: 4px; border-radius: 12px; margin-bottom: 16px; }
+    .tab { border: 0; background: transparent; padding: 11px 6px; border-radius: 9px; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; }
+    .tab.active { background: #fff; color: #0F172A; }
+    .list { divide-y: 1px solid #E2E8F0; }
+    .row { padding: 12px 0; border-top: 1px solid #E2E8F0; }
+    .row:first-child { border-top: 0; }
+    .row-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; font-weight: 500; }
+    .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .status { font-size: 12px; color: #475569; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .dl-btn { display: inline-block; background: #0067C0; color: #fff; text-decoration: none; font-size: 12px; font-weight: 600; padding: 8px 12px; border-radius: 8px; flex-shrink: 0; }
+    .bar { height: 6px; background: #E2E8F0; border-radius: 99px; margin-top: 8px; overflow: hidden; }
+    .fill { height: 100%; background: #0067C0; width: 0%; transition: width 0.1s; }
+    .bottom { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 16px; background: linear-gradient(to top, #F4F6F9 75%, rgba(244,246,249,0)); }
+    .btn { display: block; width: 100%; max-width: 520px; margin: 0 auto; background: #0067C0; color: #fff; font-weight: 600; padding: 15px; border-radius: 12px; border: 0; font-size: 15px; cursor: pointer; }
+    textarea { width: 100%; padding: 12px; border: 1px solid #CBD5E1; border-radius: 12px; font-size: 14px; font-family: inherit; margin-bottom: 10px; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>AirBridge PC Local Wi-Fi Receiver</h1>
-    <p class="note">Open Safari on your iPhone (connected to the same Wi-Fi) and visit:</p>
-    <div class="url">$LocalUrl</div>
-    <p class="note">Every photo, video, or document you pick on your iPhone saves immediately to:<br><strong>$SaveFolder</strong></p>
+    <div class="card">
+      <h1>AirBridge iPhone</h1>
+      <p class="sub">Connected over local Wi-Fi. Send files to your PC or download files shared from Windows.</p>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" id="tab-files" onclick="switchTab('files')">Send to PC</button>
+      <button class="tab" id="tab-inbox" onclick="switchTab('inbox')">From PC</button>
+      <button class="tab" id="tab-notes" onclick="switchTab('notes')">Notes</button>
+    </div>
+
+    <div id="panel-files" class="card">
+      <div id="empty" class="sub" style="text-align:center;padding:20px 0;">Tap the button below to select photos, videos, or documents from your iPhone.</div>
+      <div id="list" class="list"></div>
+    </div>
+
+    <div id="panel-inbox" class="card" style="display:none;">
+      <div id="inbox-list"></div>
+    </div>
+
+    <div id="panel-notes" class="card" style="display:none;">
+      <textarea id="note-box" rows="4" placeholder="Paste a URL, code, or note to send to your Windows PC..."></textarea>
+      <button class="btn" onclick="sendNote()">Send Note to PC</button>
+      <div id="note-status" class="sub" style="margin-top:8px;"></div>
+    </div>
   </div>
+
+  <div class="bottom" id="bottom-bar">
+    <input id="picker" type="file" multiple style="display:none" />
+    <button class="btn" onclick="document.getElementById('picker').click()">Select Photos, Videos, or Files</button>
+  </div>
+
+  <script>
+    function switchTab(t) {
+      document.getElementById('tab-files').className = 'tab' + (t === 'files' ? ' active' : '');
+      document.getElementById('tab-inbox').className = 'tab' + (t === 'inbox' ? ' active' : '');
+      document.getElementById('tab-notes').className = 'tab' + (t === 'notes' ? ' active' : '');
+      document.getElementById('panel-files').style.display = t === 'files' ? 'block' : 'none';
+      document.getElementById('bottom-bar').style.display = t === 'files' ? 'block' : 'none';
+      document.getElementById('panel-inbox').style.display = t === 'inbox' ? 'block' : 'none';
+      document.getElementById('panel-notes').style.display = t === 'notes' ? 'block' : 'none';
+    }
+
+    function fmt(b) {
+      if (!b) return '0 B';
+      var u = ['B','KB','MB','GB'], i = Math.min(Math.floor(Math.log(b)/Math.log(1024)), 3);
+      return (b/Math.pow(1024,i)).toFixed(i === 0 ? 0 : 1) + ' ' + u[i];
+    }
+
+    var picker = document.getElementById('picker');
+    var list = document.getElementById('list');
+    var empty = document.getElementById('empty');
+
+    picker.addEventListener('change', async function() {
+      var files = Array.from(picker.files || []);
+      picker.value = '';
+      if (!files.length) return;
+      empty.style.display = 'none';
+      for (var i = 0; i < files.length; i++) {
+        await uploadFile(files[i]);
+      }
+    });
+
+    function uploadFile(file) {
+      return new Promise(function(resolve) {
+        var row = document.createElement('div');
+        row.className = 'row';
+        row.innerHTML = '<div class="row-top"><span class="name"></span><span class="status">0%</span></div><div class="bar"><div class="fill"></div></div>';
+        row.querySelector('.name').textContent = file.name + ' (' + fmt(file.size) + ')';
+        list.prepend(row);
+        var statusEl = row.querySelector('.status');
+        var fillEl = row.querySelector('.fill');
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', '/upload?name=' + encodeURIComponent(file.name), true);
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.upload.onprogress = function(ev) {
+          if (ev.lengthComputable) {
+            var pct = Math.round((ev.loaded / ev.total) * 100);
+            statusEl.textContent = pct + '%';
+            fillEl.style.width = pct + '%';
+          }
+        };
+        xhr.onload = function() {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            statusEl.textContent = 'Saved to PC';
+            statusEl.style.color = '#16A34A';
+            fillEl.style.width = '100%';
+          } else {
+            statusEl.textContent = 'Failed';
+            statusEl.style.color = '#DC2626';
+          }
+          resolve();
+        };
+        xhr.onerror = function() {
+          statusEl.textContent = 'Network Error';
+          statusEl.style.color = '#DC2626';
+          resolve();
+        };
+        xhr.send(file);
+      });
+    }
+
+    async function sendNote() {
+      var box = document.getElementById('note-box');
+      var st = document.getElementById('note-status');
+      var txt = box.value.trim();
+      if (!txt) return;
+      var res = await fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: txt })
+      });
+      if (res.ok) {
+        box.value = '';
+        st.textContent = 'Sent to Windows PC.';
+      } else {
+        st.textContent = 'Failed to send.';
+      }
+    }
+
+    async function refreshInbox() {
+      try {
+        var res = await fetch('/api/outbox');
+        var data = await res.json();
+        var inbox = document.getElementById('inbox-list');
+        var tab = document.getElementById('tab-inbox');
+        tab.textContent = data.files.length ? ('From PC (' + data.files.length + ')') : 'From PC';
+        if (!data.files.length) {
+          inbox.innerHTML = '<div class="sub" style="text-align:center;padding:20px 0;">No files sent from your Windows PC yet.</div>';
+          return;
+        }
+        inbox.innerHTML = '';
+        data.files.forEach(function(f) {
+          var r = document.createElement('div');
+          r.className = 'row';
+          var top = document.createElement('div');
+          top.className = 'row-top';
+          var info = document.createElement('div');
+          info.style.minWidth = '0';
+          var nm = document.createElement('div');
+          nm.className = 'name';
+          nm.textContent = f.name;
+          var meta = document.createElement('div');
+          meta.className = 'status';
+          meta.textContent = fmt(f.size) + ' · ' + f.time;
+          info.appendChild(nm);
+          info.appendChild(meta);
+          var dl = document.createElement('a');
+          dl.className = 'dl-btn';
+          dl.textContent = 'Download';
+          dl.href = '/download?name=' + encodeURIComponent(f.name);
+          dl.setAttribute('download', f.name);
+          top.appendChild(info);
+          top.appendChild(dl);
+          r.appendChild(top);
+          inbox.appendChild(r);
+        });
+      } catch (e) {}
+    }
+
+    refreshInbox();
+    setInterval(refreshInbox, 1500);
+  </script>
 </body>
 </html>
-"@
+'@
+
+$PcHtml = @'
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AirBridge PC — Local Windows Receiver</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", -apple-system, sans-serif; margin: 0; padding: 32px; background: #F4F6F9; color: #0F172A; }
+    .wrap { max-width: 1040px; margin: 0 auto; display: grid; grid-template-columns: 340px 1fr; gap: 24px; align-items: start; }
+    @media (max-width: 820px) { .wrap { grid-template-columns: 1fr; } }
+    .card { background: #fff; border: 1px solid #E2E8F0; border-radius: 14px; overflow: hidden; }
+    .pad { padding: 24px; }
+    .sep { border-top: 1px solid #E2E8F0; padding: 20px 24px; }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    h2 { margin: 0; font-size: 16px; }
+    .muted { color: #475569; font-size: 13px; line-height: 1.5; margin: 0; }
+    .qr-box { display: flex; justify-content: center; margin: 20px 0 14px; }
+    .qr-box canvas { border: 1px solid #E2E8F0; border-radius: 10px; padding: 8px; background: #fff; }
+    .url-box { font-family: Consolas, monospace; font-size: 13px; background: #EFF6FF; color: #0067C0; padding: 10px 12px; border-radius: 8px; word-break: break-all; text-align: center; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #0067C0; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font-size: 13px; font-weight: 600; cursor: pointer; width: 100%; }
+    .btn:hover { background: #005A9E; }
+    .head { padding: 18px 24px; border-bottom: 1px solid #E2E8F0; display: flex; justify-content: space-between; align-items: center; }
+    .row { padding: 14px 24px; border-top: 1px solid #E2E8F0; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .row:first-child { border-top: 0; }
+    .fname { font-size: 14px; font-weight: 600; word-break: break-all; }
+    .meta { font-size: 12px; color: #64748B; font-family: Consolas, monospace; margin-top: 2px; }
+    .empty { padding: 48px 24px; text-align: center; color: #64748B; font-size: 13px; }
+    .copy-btn { border: 1px solid #CBD5E1; background: #F8FAFC; color: #0F172A; border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="pad">
+        <h1>AirBridge PC</h1>
+        <p class="muted">Running locally on Windows. Scan with your iPhone Camera (same Wi-Fi):</p>
+        <div class="qr-box"><canvas id="qr" width="180" height="180"></canvas></div>
+        <div class="url-box" id="local-url">{{LOCAL_URL}}</div>
+      </div>
+      <div class="sep">
+        <p class="muted" style="margin-bottom:10px;">Saving files directly to:<br><strong style="color:#0F172A;">{{SAVE_FOLDER}}</strong></p>
+        <button class="btn" onclick="openFolder()">Open Save Folder in Explorer</button>
+      </div>
+      <div class="sep" id="notes-wrap" style="display:none;">
+        <h2 style="margin-bottom:10px;">Notes from iPhone</h2>
+        <div id="notes-list"></div>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:24px;">
+      <div class="card">
+        <div class="head">
+          <div>
+            <h2>Send Files from PC to iPhone</h2>
+            <p class="muted">Pick files on Windows to download them in iPhone Safari under <strong>From PC</strong>.</p>
+          </div>
+          <div>
+            <input id="pc-picker" type="file" multiple style="display:none" />
+            <button class="btn" style="width:auto;" onclick="document.getElementById('pc-picker').click()">Select Files to Send</button>
+          </div>
+        </div>
+        <div id="outbox-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="head">
+          <div>
+            <h2>Received Files from iPhone</h2>
+            <p class="muted" id="count-label">Checking folder...</p>
+          </div>
+        </div>
+        <div id="files-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/qrcode.js"></script>
+  <script>
+    var url = document.getElementById('local-url').textContent;
+    if (window.QRCode && window.QRCode.toCanvas) {
+      window.QRCode.toCanvas(document.getElementById('qr'), url, { width: 180, margin: 1 });
+    }
+
+    function fmt(b) {
+      if (!b) return '0 B';
+      var u = ['B','KB','MB','GB'], i = Math.min(Math.floor(Math.log(b)/Math.log(1024)), 3);
+      return (b/Math.pow(1024,i)).toFixed(i === 0 ? 0 : 1) + ' ' + u[i];
+    }
+
+    async function openFolder() {
+      await fetch('/api/open-folder', { method: 'POST' });
+    }
+
+    var pcPicker = document.getElementById('pc-picker');
+    pcPicker.addEventListener('change', async function() {
+      var files = Array.from(pcPicker.files || []);
+      pcPicker.value = '';
+      for (var i = 0; i < files.length; i++) {
+        await fetch('/pc-upload?name=' + encodeURIComponent(files[i].name), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: files[i]
+        });
+      }
+      refresh();
+    });
+
+    async function refresh() {
+      try {
+        var res = await fetch('/api/files');
+        var data = await res.json();
+        var list = document.getElementById('files-list');
+        document.getElementById('count-label').textContent = data.files.length + ' file(s) in Downloads\\\\AirBridge Transfers';
+        if (data.files.length === 0) {
+          list.innerHTML = '<div class="empty">Waiting for files from your iPhone. Scan the QR code on the left to begin.</div>';
+        } else {
+          list.innerHTML = data.files.map(function(f) {
+            return '<div class="row"><div><div class="fname"></div><div class="meta">' + fmt(f.size) + ' · ' + f.time + '</div></div><span style="font-size:12px;color:#16A34A;font-weight:600;">Saved</span></div>';
+          }).join('');
+          var names = list.querySelectorAll('.fname');
+          for (var i = 0; i < data.files.length; i++) {
+            names[i].textContent = data.files[i].name;
+          }
+        }
+
+        var outList = document.getElementById('outbox-list');
+        if (!data.outbox || data.outbox.length === 0) {
+          outList.innerHTML = '<div class="empty" style="padding:28px 24px;">No files shared to your iPhone yet.</div>';
+        } else {
+          outList.innerHTML = data.outbox.map(function(f) {
+            return '<div class="row"><div><div class="fname out-name"></div><div class="meta">' + fmt(f.size) + ' · ' + f.time + '</div></div><span style="font-size:12px;color:#0067C0;font-weight:600;">Ready on iPhone</span></div>';
+          }).join('');
+          var outNames = outList.querySelectorAll('.out-name');
+          for (var j = 0; j < data.outbox.length; j++) {
+            outNames[j].textContent = data.outbox[j].name;
+          }
+        }
+
+        var nw = document.getElementById('notes-wrap');
+        var nl = document.getElementById('notes-list');
+        if (data.notes && data.notes.length > 0) {
+          nw.style.display = 'block';
+          nl.innerHTML = '';
+          data.notes.forEach(function(n) {
+            var d = document.createElement('div');
+            d.style.cssText = 'padding:8px 0;border-top:1px solid #E2E8F0;font-size:13px;';
+            var p = document.createElement('div');
+            p.textContent = n;
+            p.style.wordBreak = 'break-word';
+            var b = document.createElement('button');
+            b.className = 'copy-btn';
+            b.textContent = 'Copy';
+            b.style.marginTop = '6px';
+            b.onclick = function() { navigator.clipboard.writeText(n); b.textContent = 'Copied'; };
+            d.appendChild(p);
+            d.appendChild(b);
+            nl.appendChild(d);
+          });
+        }
+      } catch (e) {}
+    }
+
+    refresh();
+    setInterval(refresh, 1500);
+  </script>
+</body>
+</html>
+'@
+
+$PcHtmlRendered = $PcHtml.Replace("{{LOCAL_URL}}", $LocalUrl).Replace("{{SAVE_FOLDER}}", $SaveFolder)
+
+Write-Host ""
+Write-Host "============================================================" -ForegroundColor Cyan
+Write-Host "  AirBridge PC — Local Windows Receiver Running" -ForegroundColor White
+Write-Host "  PC Dashboard : $PcUrl" -ForegroundColor White
+Write-Host "  iPhone URL   : $LocalUrl" -ForegroundColor Cyan
+Write-Host "  Save Folder  : $SaveFolder" -ForegroundColor Green
+Write-Host "============================================================" -ForegroundColor Cyan
+Write-Host "Keep this window open while transferring. Press Ctrl+C to stop." -ForegroundColor Gray
+
+# Open in Microsoft Edge App Mode (standalone Windows window) if available, else default browser
+$EdgePaths = @(
+    "$env:ProgramFiles (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe",
+    "$env:LOCALAPPDATA\\Microsoft\\Edge\\Application\\msedge.exe"
+)
+$EdgeExe = $EdgePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($EdgeExe) {
+    Start-Process -FilePath $EdgeExe -ArgumentList "--app=$PcUrl"
+} else {
+    Start-Process $PcUrl
+}
 
 try {
-    while ($Listener.IsListening) {
-        $Context = $Listener.GetContext()
-        $Req = $Context.Request
-        $Res = $Context.Response
+    while ($true) {
+        $Client = $Listener.AcceptTcpClient()
+        try {
+            $Stream = $Client.GetStream()
+            $Stream.ReadTimeout = 300000
 
-        if ($Req.HttpMethod -eq "GET" -and $Req.Url.AbsolutePath -eq "/pc") {
-            $Bytes = [System.Text.Encoding]::UTF8.GetBytes($PcHtml)
-            $Res.ContentType = "text/html; charset=utf-8"
-            $Res.OutputStream.Write($Bytes, 0, $Bytes.Length)
-            $Res.Close()
-        }
-        elseif ($Req.HttpMethod -eq "GET" -and $Req.Url.AbsolutePath -eq "/") {
-            $Bytes = [System.Text.Encoding]::UTF8.GetBytes($MobileHtml)
-            $Res.ContentType = "text/html; charset=utf-8"
-            $Res.OutputStream.Write($Bytes, 0, $Bytes.Length)
-            $Res.Close()
-        }
-        elseif ($Req.HttpMethod -eq "POST" -and $Req.Url.AbsolutePath -eq "/upload") {
-            $RawName = $Req.QueryString["name"]
-            if (-not $RawName) { $RawName = "iphone_file_" + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
-            $SafeName = [System.IO.Path]::GetFileName([System.Uri]::UnescapeDataString($RawName))
-            $TargetPath = Join-Path $SaveFolder $SafeName
-            $Fs = [System.IO.File]::Create($TargetPath)
-            $Req.InputStream.CopyTo($Fs)
-            $Fs.Close()
-            Write-Host "[Received] $SafeName -> $TargetPath" -ForegroundColor Green
-            $OkBytes = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true}')
-            $Res.ContentType = "application/json"
-            $Res.OutputStream.Write($OkBytes, 0, $OkBytes.Length)
-            $Res.Close()
-        }
-        else {
-            $Res.StatusCode = 404
-            $Res.Close()
+            $Mem = New-Object System.IO.MemoryStream
+            $Buf = New-Object byte[] 8192
+            $HeaderEnd = -1
+
+            while ($HeaderEnd -lt 0) {
+                $Read = $Stream.Read($Buf, 0, $Buf.Length)
+                if ($Read -le 0) { break }
+                $Mem.Write($Buf, 0, $Read)
+                $Arr = $Mem.ToArray()
+                for ($idx = 0; $idx -le $Arr.Length - 4; $idx++) {
+                    if ($Arr[$idx] -eq 13 -and $Arr[$idx + 1] -eq 10 -and $Arr[$idx + 2] -eq 13 -and $Arr[$idx + 3] -eq 10) {
+                        $HeaderEnd = $idx
+                        break
+                    }
+                }
+                if ($Mem.Length -gt 65536 -and $HeaderEnd -lt 0) { break }
+            }
+
+            if ($HeaderEnd -lt 0) {
+                $Client.Close()
+                continue
+            }
+
+            $AllBytes = $Mem.ToArray()
+            $HeaderText = [System.Text.Encoding]::ASCII.GetString($AllBytes, 0, $HeaderEnd)
+            $Lines = $HeaderText -split "\`r\`n"
+            $ReqParts = $Lines[0].Split(" ")
+            $Method = $ReqParts[0].ToUpper()
+            $RawUrl = if ($ReqParts.Length -gt 1) { $ReqParts[1] } else { "/" }
+
+            $ContentLength = 0L
+            foreach ($line in $Lines) {
+                if ($line -match "^Content-Length:\s*(\d+)") {
+                    $ContentLength = [long]$Matches[1]
+                }
+            }
+
+            $UrlParts = $RawUrl.Split("?", 2)
+            $PathOnly = $UrlParts[0]
+            $QueryString = if ($UrlParts.Length -gt 1) { $UrlParts[1] } else { "" }
+
+            $BodyStart = $HeaderEnd + 4
+            $InitialBodyLen = $AllBytes.Length - $BodyStart
+
+            if ($Method -eq "GET" -and $PathOnly -eq "/pc") {
+                Send-HttpText $Stream 200 "OK" "text/html; charset=utf-8" $PcHtmlRendered
+            }
+            elseif ($Method -eq "GET" -and $PathOnly -eq "/") {
+                Send-HttpText $Stream 200 "OK" "text/html; charset=utf-8" $MobileHtml
+            }
+            elseif ($Method -eq "GET" -and $PathOnly -eq "/qrcode.js") {
+                if (Test-Path $QrScriptPath) {
+                    $QrBytes = [System.IO.File]::ReadAllBytes($QrScriptPath)
+                    Send-HttpBytes $Stream 200 "OK" "application/javascript; charset=utf-8" $QrBytes
+                } else {
+                    Send-HttpText $Stream 200 "OK" "application/javascript" "window.QRCode={};"
+                }
+            }
+            elseif ($Method -eq "GET" -and $PathOnly -eq "/api/files") {
+                $Files = Get-ChildItem -Path $SaveFolder -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+                $FileJsonItems = @()
+                foreach ($f in $Files) {
+                    $t = $f.LastWriteTime.ToString("HH:mm:ss")
+                    $FileJsonItems += ('{"name":"' + (Escape-Json $f.Name) + '","size":' + $f.Length + ',"time":"' + $t + '"}')
+                }
+                $OutFiles = Get-ChildItem -Path $OutboxFolder -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+                $OutJsonItems = @()
+                foreach ($of in $OutFiles) {
+                    $ot = $of.LastWriteTime.ToString("HH:mm:ss")
+                    $OutJsonItems += ('{"name":"' + (Escape-Json $of.Name) + '","size":' + $of.Length + ',"time":"' + $ot + '"}')
+                }
+                $NoteJsonItems = @()
+                foreach ($n in $Notes) {
+                    $NoteJsonItems += ('"' + (Escape-Json $n) + '"')
+                }
+                $Json = '{"files":[' + ($FileJsonItems -join ',') + '],"outbox":[' + ($OutJsonItems -join ',') + '],"notes":[' + ($NoteJsonItems -join ',') + ']}'
+                Send-HttpText $Stream 200 "OK" "application/json; charset=utf-8" $Json
+            }
+            elseif ($Method -eq "GET" -and $PathOnly -eq "/api/outbox") {
+                $OutFiles = Get-ChildItem -Path $OutboxFolder -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+                $OutJsonItems = @()
+                foreach ($of in $OutFiles) {
+                    $ot = $of.LastWriteTime.ToString("HH:mm:ss")
+                    $OutJsonItems += ('{"name":"' + (Escape-Json $of.Name) + '","size":' + $of.Length + ',"time":"' + $ot + '"}')
+                }
+                $Json = '{"files":[' + ($OutJsonItems -join ',') + ']}'
+                Send-HttpText $Stream 200 "OK" "application/json; charset=utf-8" $Json
+            }
+            elseif ($Method -eq "GET" -and $PathOnly -eq "/download") {
+                $ReqName = ""
+                if ($QueryString -match "(?:^|&)name=([^&]+)") {
+                    $ReqName = [System.IO.Path]::GetFileName([System.Uri]::UnescapeDataString($Matches[1].Replace("+", " ")))
+                }
+                $FilePath = if ($ReqName) { Join-Path $OutboxFolder $ReqName } else { "" }
+                if (-not $FilePath -or -not (Test-Path $FilePath -PathType Leaf)) {
+                    Send-HttpText $Stream 404 "Not Found" "text/plain" "File not found"
+                } else {
+                    $Info = Get-Item $FilePath
+                    $Header = "HTTP/1.1 200 OK\`r\`nContent-Type: application/octet-stream\`r\`nContent-Disposition: attachment; filename=\`"$($Info.Name)\`"\`r\`nContent-Length: $($Info.Length)\`r\`nConnection: close\`r\`n\`r\`n"
+                    $HdrBytes = [System.Text.Encoding]::ASCII.GetBytes($Header)
+                    $Stream.Write($HdrBytes, 0, $HdrBytes.Length)
+                    $ReadFs = [System.IO.File]::OpenRead($FilePath)
+                    try {
+                        $OutBuf = New-Object byte[] 65536
+                        while (($ReadN = $ReadFs.Read($OutBuf, 0, $OutBuf.Length)) -gt 0) {
+                            $Stream.Write($OutBuf, 0, $ReadN)
+                        }
+                        $Stream.Flush()
+                    } finally {
+                        $ReadFs.Close()
+                    }
+                }
+            }
+            elseif ($Method -eq "POST" -and $PathOnly -eq "/api/open-folder") {
+                Start-Process explorer.exe -ArgumentList $SaveFolder
+                Send-HttpText $Stream 200 "OK" "application/json" '{"ok":true}'
+            }
+            elseif ($Method -eq "POST" -and $PathOnly -eq "/api/notes") {
+                $BodyMem = New-Object System.IO.MemoryStream
+                if ($InitialBodyLen -gt 0) {
+                    $BodyMem.Write($AllBytes, $BodyStart, $InitialBodyLen)
+                }
+                while ($BodyMem.Length -lt $ContentLength) {
+                    $Chunk = New-Object byte[] 8192
+                    $N = $Stream.Read($Chunk, 0, [int][Math]::Min($Chunk.Length, $ContentLength - $BodyMem.Length))
+                    if ($N -le 0) { break }
+                    $BodyMem.Write($Chunk, 0, $N)
+                }
+                $BodyStr = [System.Text.Encoding]::UTF8.GetString($BodyMem.ToArray())
+                try {
+                    $Parsed = $BodyStr | ConvertFrom-Json
+                    if ($Parsed.text) {
+                        $Notes.Insert(0, [string]$Parsed.text) | Out-Null
+                    }
+                } catch {}
+                Send-HttpText $Stream 200 "OK" "application/json" '{"ok":true}'
+            }
+            elseif ($Method -eq "POST" -and ($PathOnly -eq "/upload" -or $PathOnly -eq "/pc-upload")) {
+                $DestDir = if ($PathOnly -eq "/pc-upload") { $OutboxFolder } else { $SaveFolder }
+                $FileName = "file_" + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                if ($QueryString -match "(?:^|&)name=([^&]+)") {
+                    $FileName = [System.Uri]::UnescapeDataString($Matches[1].Replace("+", " "))
+                }
+                $TargetPath = Get-UniqueFilePath $DestDir $FileName
+                $Fs = [System.IO.File]::Create($TargetPath)
+                $BytesWritten = 0L
+                try {
+                    if ($InitialBodyLen -gt 0) {
+                        $ToWrite = [int][Math]::Min($InitialBodyLen, $ContentLength)
+                        $Fs.Write($AllBytes, $BodyStart, $ToWrite)
+                        $BytesWritten += $ToWrite
+                    }
+                    $ChunkBuf = New-Object byte[] 65536
+                    while ($BytesWritten -lt $ContentLength) {
+                        $Remaining = $ContentLength - $BytesWritten
+                        $Want = [int][Math]::Min($ChunkBuf.Length, $Remaining)
+                        $N = $Stream.Read($ChunkBuf, 0, $Want)
+                        if ($N -le 0) { break }
+                        $Fs.Write($ChunkBuf, 0, $N)
+                        $BytesWritten += $N
+                    }
+                } finally {
+                    $Fs.Close()
+                }
+                Write-Host "[Saved] $TargetPath ($BytesWritten bytes)" -ForegroundColor Green
+                Send-HttpText $Stream 200 "OK" "application/json" '{"ok":true}'
+            }
+            else {
+                Send-HttpText $Stream 404 "Not Found" "text/plain" "Not Found"
+            }
+        } catch {
+            # Continue listening on client error
+        } finally {
+            $Client.Close()
         }
     }
 } finally {
@@ -307,6 +874,10 @@ async function startServer(): Promise<void> {
   const wss = new WebSocketServer({ server, path: '/ws' });
 
   app.use(express.json({ limit: '2mb' }));
+
+  app.get('/api/network-info', (_req, res) => {
+    res.json({ lanIps: getLocalLanIps(), port: PORT });
+  });
 
   // Check if a 6-digit pairing session exists / create one
   app.post('/api/sessions', (req, res) => {
@@ -353,6 +924,7 @@ async function startServer(): Promise<void> {
     const mimeType = String(req.headers['x-file-type'] || 'application/octet-stream').slice(0, 120);
     const declaredSize = Number(req.headers['x-file-size'] || 0);
     const senderName = String(req.headers['x-device-name'] || 'iPhone').slice(0, 60);
+    const senderRole: DeviceRole = req.headers['x-sender-role'] === 'pc' ? 'pc' : 'phone';
 
     if (declaredSize > MAX_FILE_SIZE_BYTES) {
       res.status(413).json({ error: 'File exceeds the 500 MB per-file limit.' });
@@ -375,6 +947,7 @@ async function startServer(): Promise<void> {
       mimeType,
       status: 'uploading',
       senderName,
+      senderRole,
       createdAt: Date.now(),
       diskPath,
     };
@@ -543,29 +1116,36 @@ async function startServer(): Promise<void> {
     zip.generateNodeStream({ type: 'nodebuffer', streamFiles: true }).pipe(res);
   });
 
-  // Downloadable Windows Native Local-LAN Companion Bundle (.zip with .bat + .ps1)
+  // Downloadable Windows Native Local-LAN Companion Bundle (.zip with .bat + .ps1 + qrcode.min.js)
   app.get('/api/windows-companion.zip', async (_req, res) => {
     const zip = new JSZip();
     const batLauncher = `@echo off
 title AirBridge PC — Local Windows Receiver
 echo Starting AirBridge Local Wi-Fi Receiver...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0AirBridge-Local-Receiver.ps1"
-pause
+if errorlevel 1 pause
 `;
     const readmeText = `AirBridge PC — Standalone Windows Local-Wi-Fi Receiver
 ====================================================
 
-1. Extract this folder anywhere on your Windows 10 or Windows 11 PC.
+1. Extract this entire folder anywhere on your Windows 10 or Windows 11 PC.
+   (Keep Start-AirBridge.bat, AirBridge-Local-Receiver.ps1, and qrcode.min.js together.)
 2. Double-click "Start-AirBridge.bat".
-3. A browser window will open showing your PC's local Wi-Fi URL (for example http://192.168.1.42:8787/).
-4. Open that URL in Safari on your iPhone (on the same Wi-Fi network) and select photos, videos, or documents.
+3. A standalone AirBridge PC window will open automatically with a scannable QR code
+   and your PC's local Wi-Fi URL (for example http://192.168.1.42:8787/).
+4. Scan the QR code with your iPhone Camera (on the same Wi-Fi network) and select
+   photos, videos, documents, or notes.
 5. Every file saves directly into: %USERPROFILE%\\Downloads\\AirBridge Transfers
 
-Note: If Windows Defender Firewall prompts on first launch, allow Private Networks so your iPhone can reach your PC over local Wi-Fi.
+Note: If Windows Defender Firewall prompts on first launch, allow Private Networks so your iPhone can reach your PC over local Wi-Fi. No Administrator rights required.
 `;
 
     zip.file('Start-AirBridge.bat', batLauncher);
     zip.file('AirBridge-Local-Receiver.ps1', generatePowerShellCompanion());
+    const qrPath = path.resolve(process.cwd(), 'public', 'downloads', 'qrcode.min.js');
+    if (fs.existsSync(qrPath)) {
+      zip.file('qrcode.min.js', fs.readFileSync(qrPath));
+    }
     zip.file('README.txt', readmeText);
 
     const buffer = await zip.generateAsync({ type: 'nodebuffer' });

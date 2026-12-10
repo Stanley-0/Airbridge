@@ -17,6 +17,7 @@ export interface FileTransferItem {
   mimeType: string;
   status: TransferStatus;
   senderName: string;
+  senderRole?: DeviceRole;
   createdAt: number;
   savedAt?: number;
   errorMessage?: string;

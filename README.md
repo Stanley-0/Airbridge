@@ -1,6 +1,6 @@
 # AirBridge PC
 
-AirBridge PC is a wireless iPhone-to-Windows file transfer application. It lets you send photos, videos, documents, and clipboard notes from your iPhone straight to your Windows PC without cables or iTunes—either live through the web workspace or over your local Wi-Fi network using a downloadable standalone Windows receiver.
+AirBridge PC is a wireless bidirectional file transfer application between your iPhone and Windows PC. Send photos, videos, documents, and clipboard notes from your iPhone to your PC—or from your PC to your iPhone—without cables or iTunes, either live through the web workspace or over your local Wi-Fi network using the downloadable standalone Windows receiver.
 
 ---
 

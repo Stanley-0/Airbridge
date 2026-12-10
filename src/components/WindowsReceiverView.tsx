@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppWindow,
   Archive,
@@ -23,6 +23,7 @@ import {
   Smartphone,
   Sun,
   Trash2,
+  Upload,
   Video,
 } from 'lucide-react';
 import { usePairingSession } from '../hooks/usePairingSession';
@@ -31,6 +32,7 @@ import {
   formatBytes,
   formatTime,
   getFileCategory,
+  getFriendlyDeviceName,
   isPreviewableImage,
 } from '../utils/format';
 import { QrCodeBox } from './QrCodeBox';
@@ -62,6 +64,8 @@ export function WindowsReceiverView({
   const [categoryFilter, setCategoryFilter] = useState<LibraryFilter>('all');
   const [noteDraft, setNoteDraft] = useState('');
   const [copiedNoteId, setCopiedNoteId] = useState<string | null>(null);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const pcFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const {
     socketStatus,
@@ -83,8 +87,38 @@ export function WindowsReceiverView({
     enabled: /^\d{6}$/.test(code),
   });
 
+  const [lanIps, setLanIps] = useState<string[]>([]);
+  const [selectedLanIp, setSelectedLanIp] = useState<string>('');
+  const [serverPort, setServerPort] = useState<number>(3000);
+
+  const isLocalHostOrigin =
+    window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
+  useEffect(() => {
+    if (!isLocalHostOrigin) return;
+    let cancelled = false;
+    void fetch('/api/network-info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { lanIps?: string[]; port?: number } | null) => {
+        if (cancelled || !data?.lanIps?.length) return;
+        setLanIps(data.lanIps);
+        setSelectedLanIp(data.lanIps[0]);
+        if (data.port) setServerPort(data.port);
+      })
+      .catch(() => {
+        // Ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLocalHostOrigin]);
+
   const connectedPhones = devices.filter((d) => d.role === 'phone');
-  const pairUrl = `${window.location.origin}/?pair=${code}`;
+  const pairOrigin =
+    isLocalHostOrigin && selectedLanIp
+      ? `${window.location.protocol}//${selectedLanIp}:${window.location.port || serverPort}`
+      : window.location.origin;
+  const pairUrl = `${pairOrigin}/?pair=${code}`;
 
   const totalBytesReceived = useMemo(
     () => transfers.reduce((acc, t) => acc + (t.status === 'ready' || t.status === 'saved' ? t.size : t.bytesReceived), 0),
@@ -114,6 +148,34 @@ export function WindowsReceiverView({
       window.setTimeout(() => setCopiedCode(false), 1800);
     } catch {
       // Ignore
+    }
+  };
+
+  const uploadSinglePcFile = (file: File) => {
+    const fileId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `pc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+    return new Promise<void>((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/sessions/${code}/upload`, true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-File-Id', fileId);
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+      xhr.setRequestHeader('X-File-Size', String(file.size));
+      xhr.setRequestHeader('X-File-Type', file.type || 'application/octet-stream');
+      xhr.setRequestHeader('X-Device-Name', getFriendlyDeviceName('pc'));
+      xhr.setRequestHeader('X-Sender-Role', 'pc');
+      xhr.onload = () => resolve();
+      xhr.onerror = () => resolve();
+      xhr.send(file);
+    });
+  };
+
+  const handlePcFilesSelected = async (files: File[]) => {
+    for (const file of files) {
+      await uploadSinglePcFile(file);
     }
   };
 
@@ -341,6 +403,26 @@ export function WindowsReceiverView({
 
                   <QrCodeBox url={pairUrl} />
 
+                  {isLocalHostOrigin && lanIps.length > 1 && (
+                    <div className="mt-2 w-full">
+                      <label htmlFor="lan-ip-select" className="sr-only">
+                        Local Wi-Fi IP Address
+                      </label>
+                      <select
+                        id="lan-ip-select"
+                        value={selectedLanIp}
+                        onChange={(e) => setSelectedLanIp(e.target.value)}
+                        className="w-full text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-700 dark:text-slate-300"
+                      >
+                        {lanIps.map((ip) => (
+                          <option key={ip} value={ip}>
+                            Wi-Fi IP: {ip}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div className="w-full mt-5 pt-5 border-t border-slate-200 dark:border-slate-800">
                     <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">
                       6-digit pairing code
@@ -453,28 +535,67 @@ export function WindowsReceiverView({
                 </div>
               </div>
 
-              {/* Right Column: Live Incoming Transfer Queue */}
-              <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              {/* Right Column: Bidirectional Transfer Queue & Dropzone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingOver(true);
+                }}
+                onDragLeave={() => setIsDraggingOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingOver(false);
+                  const dropped = Array.from(e.dataTransfer.files || []);
+                  if (dropped.length) void handlePcFilesSelected(dropped);
+                }}
+                className={`lg:col-span-8 bg-white dark:bg-slate-900 border rounded-xl overflow-hidden transition-colors ${
+                  isDraggingOver
+                    ? 'border-[#0067C0] ring-2 ring-[#0067C0]/20'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
+              >
                 <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      Incoming Transfers
+                      File Transfers
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
-                      {transfers.length} files · {formatBytes(totalBytesReceived)} received
+                      {transfers.length} files · {formatBytes(totalBytesReceived)} transferred
                     </p>
                   </div>
 
-                  {readyCount >= 2 && (
-                    <a
-                      href={`/api/sessions/${code}/archive.zip`}
-                      download={`AirBridge-iPhone-${code}.zip`}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      ref={pcFileInputRef}
+                      type="file"
+                      multiple
+                      onChange={(e) => {
+                        const chosen = Array.from(e.target.files || []);
+                        e.target.value = '';
+                        if (chosen.length) void handlePcFilesSelected(chosen);
+                      }}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => pcFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px] cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download All (.zip)</span>
-                    </a>
-                  )}
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Send to iPhone</span>
+                    </button>
+
+                    {readyCount >= 2 && (
+                      <a
+                        href={`/api/sessions/${code}/archive.zip`}
+                        download={`AirBridge-iPhone-${code}.zip`}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download All (.zip)</span>
+                      </a>
+                    )}
+                  </div>
                 </div>
 
                 {saveNotice && (
@@ -489,19 +610,27 @@ export function WindowsReceiverView({
                       <Inbox className="w-6 h-6" />
                     </div>
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Ready to receive files from your iPhone
+                      Send or receive files wirelessly
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-md mx-auto leading-relaxed">
-                      Scan the QR code on the left with your iPhone Camera and pick any photos, 4K videos, or documents. They will stream directly into this queue.
+                      Scan the QR code with your iPhone to send photos and videos to this PC, or drag and drop Windows files here to send them to your iPhone.
                     </p>
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => pcFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] rounded-lg transition-colors min-h-[40px] whitespace-nowrap cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>Send Files to iPhone</span>
+                      </button>
                       <button
                         type="button"
                         onClick={onOpenIphoneMode}
                         className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors min-h-[40px] whitespace-nowrap cursor-pointer"
                       >
                         <Smartphone className="w-4 h-4" />
-                        <span>Test with iPhone Sender View</span>
+                        <span>Open iPhone View</span>
                       </button>
                       <button
                         type="button"
@@ -536,11 +665,13 @@ export function WindowsReceiverView({
                             <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5 flex flex-wrap items-center gap-x-2">
                               <span>{formatBytes(file.size)}</span>
                               <span aria-hidden="true">·</span>
-                              <span>{file.senderName}</span>
+                              <span>
+                                {file.senderRole === 'pc' ? 'Sent to iPhone' : `From ${file.senderName}`}
+                              </span>
                               <span aria-hidden="true">·</span>
                               <span>
                                 {file.status === 'uploading'
-                                  ? `Receiving ${pct}%`
+                                  ? `${file.senderRole === 'pc' ? 'Sending' : 'Receiving'} ${pct}%`
                                   : file.status === 'saved'
                                     ? 'Saved to PC'
                                     : file.status === 'error'

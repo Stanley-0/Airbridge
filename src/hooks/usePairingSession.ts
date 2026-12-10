@@ -182,7 +182,12 @@ export function usePairingSession({ code, role, enabled }: UsePairingSessionOpti
                 if (!exists) return [msg.transfer, ...prev];
                 return prev.map((t) => (t.id === msg.transfer.id ? msg.transfer : t));
               });
-              if (role === 'pc' && autoSaveRef.current && directoryHandleRef.current) {
+              if (
+                role === 'pc' &&
+                msg.transfer.senderRole !== 'pc' &&
+                autoSaveRef.current &&
+                directoryHandleRef.current
+              ) {
                 void saveTransferToDirectory(msg.transfer, directoryHandleRef.current);
               }
               break;
