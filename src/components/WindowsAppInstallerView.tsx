@@ -1,10 +1,34 @@
 import { useEffect, useState } from 'react';
 import JSZip from 'jszip';
-import { AppWindow, Check, Download, FolderDown, QrCode, ShieldCheck, Smartphone, Terminal, Wifi } from 'lucide-react';
+import {
+  AppWindow,
+  ArrowRight,
+  Check,
+  Copy,
+  Download,
+  FolderDown,
+  FolderOpen,
+  QrCode,
+  ShieldCheck,
+  Smartphone,
+  Terminal,
+  Wifi,
+} from 'lucide-react';
+import { QrCodeBox } from './QrCodeBox';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+export interface SetupFrontendProps {
+  code?: string;
+  pairUrl?: string;
+  connectedPhonesCount?: number;
+  directoryName?: string | null;
+  onChooseFolder?: () => void;
+  onOpenWorkspace?: () => void;
+  onOpenIphonePreview?: () => void;
 }
 
 const BAT_LAUNCHER = `@echo off
@@ -18,19 +42,27 @@ const README_TXT = `AirBridge PC — Standalone Windows Local-Wi-Fi Receiver
 ====================================================
 
 1. Extract this folder anywhere on your Windows 10 or Windows 11 PC.
-2. Double-click "Start-AirBridge.bat".
-3. A browser window will open showing your PC's local Wi-Fi URL (for example http://192.168.1.42:8787/).
-4. Open that URL in Safari on your iPhone (on the same Wi-Fi network) and select photos, videos, or documents.
-5. Every file saves directly into: %USERPROFILE%\\Downloads\\AirBridge Transfers
+2. Double-click "Setup-AirBridgePC.bat" (or "Start-AirBridge.bat").
+3. Scan the QR code with your iPhone Camera on the same Wi-Fi network.
+4. Every file saves directly into: %USERPROFILE%\\Downloads\\AirBridge Transfers
 `;
 
-export function WindowsAppInstallerView() {
+export function WindowsAppInstallerView({
+  code = '000000',
+  pairUrl = '',
+  connectedPhonesCount = 0,
+  directoryName = null,
+  onChooseFolder,
+  onOpenWorkspace,
+  onOpenIphonePreview,
+}: SetupFrontendProps) {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installedNotice, setInstalledNotice] = useState(false);
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
   const [downloadingIosZip, setDownloadingIosZip] = useState(false);
   const [iosDownloadStatus, setIosDownloadStatus] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -51,13 +83,22 @@ export function WindowsAppInstallerView() {
     }
   };
 
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // Ignore
+    }
+  };
+
   const handleDownloadCompanionZip = async () => {
     setDownloadingZip(true);
     setDownloadStatus(null);
     try {
       let blob: Blob | null = null;
 
-      // Try server endpoint first, then static asset in public/downloads/
       for (const endpoint of ['/api/windows-companion.zip', '/downloads/AirBridge-Windows-Receiver.zip']) {
         try {
           const res = await fetch(endpoint);
@@ -70,7 +111,6 @@ export function WindowsAppInstallerView() {
         }
       }
 
-      // Client-side JSZip fallback if network/proxy blocks binary endpoint
       if (!blob) {
         const zip = new JSZip();
         zip.file('Start-AirBridge.bat', BAT_LAUNCHER);
@@ -132,44 +172,136 @@ export function WindowsAppInstallerView() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 text-balance">
-          AirBridge Setup &amp; Native Installers
-        </h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl leading-relaxed">
-          Install AirBridge PC onto Windows using the Setup Wizard, open the SwiftUI iPhone companion in Xcode, or pin this workspace as a standalone desktop window.
-        </p>
-      </div>
+      {/* Main Setup Hero */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+        <div className="space-y-2 max-w-2xl">
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100 text-balance">
+            AirBridge PC Setup
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            Set up two-way wireless transfers between your iPhone and Windows PC. Install the native Windows desktop app locally, pair your iPhone with the QR code below, or open the workspace directly.
+          </p>
+          <div className="pt-2 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void handleDownloadCompanionZip()}
+              disabled={downloadingZip}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap min-h-[42px] cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{downloadingZip ? 'Preparing Setup...' : 'Download Windows Setup (.zip)'}</span>
+            </button>
 
-      {/* 3-Step Setup Guide */}
+            {onOpenWorkspace && (
+              <button
+                type="button"
+                onClick={onOpenWorkspace}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap min-h-[42px] cursor-pointer"
+              >
+                <span>Open Transfer Workspace</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+
+            {onOpenIphonePreview && (
+              <button
+                type="button"
+                onClick={onOpenIphonePreview}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-[#0067C0] dark:text-sky-400 hover:bg-[#0067C0]/10 rounded-lg transition-colors whitespace-nowrap min-h-[42px] cursor-pointer"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>Preview iPhone UI</span>
+              </button>
+            )}
+          </div>
+          {downloadStatus && (
+            <p className="text-xs text-slate-600 dark:text-slate-400 pt-1">{downloadStatus}</p>
+          )}
+        </div>
+
+        {/* Live QR Code Ready Right in Setup */}
+        {pairUrl && (
+          <div className="shrink-0 flex items-center gap-5 pt-4 lg:pt-0 lg:pl-6 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800">
+            <QrCodeBox url={pairUrl} />
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Quick iPhone Pair Code
+              </div>
+              <div className="text-2xl font-mono font-semibold tracking-[0.16em] text-slate-900 dark:text-slate-100 tabular-nums">
+                {code.slice(0, 3)} {code.slice(3)}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {connectedPhonesCount > 0
+                  ? `${connectedPhonesCount} iPhone connected`
+                  : 'Scan with iPhone Camera'}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyCode()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Interactive 3-Step Setup Progress */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-4">
-          Local Wi-Fi Setup Steps
+          Guided Setup Checklist
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs text-slate-600 dark:text-slate-400">
-          <div className="space-y-1.5">
+          <div className="space-y-2.5">
             <div className="font-semibold text-slate-900 dark:text-slate-100">
-              01. Run Windows Setup
+              01. Choose Windows Save Folder
             </div>
             <p className="leading-relaxed">
-              Download the Windows Setup bundle below, extract it, and double-click <span className="font-mono text-slate-800 dark:text-slate-200">Setup-AirBridgePC.bat</span> to install <span className="font-mono text-slate-800 dark:text-slate-200">AirBridgePC.exe</span> with Start Menu &amp; Desktop shortcuts.
+              Pick a Windows folder for browser auto-save, or extract the Setup zip and run <span className="font-mono text-slate-800 dark:text-slate-200">Setup-AirBridgePC.bat</span> to install locally.
             </p>
+            {onChooseFolder && (
+              <button
+                type="button"
+                onClick={onChooseFolder}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>{directoryName ? `Folder: ${directoryName}` : 'Choose Save Folder'}</span>
+              </button>
+            )}
           </div>
-          <div className="space-y-1.5">
+
+          <div className="space-y-2.5">
             <div className="font-semibold text-slate-900 dark:text-slate-100">
               02. Pair Your iPhone
             </div>
             <p className="leading-relaxed">
-              Connect your iPhone and PC to the same Wi-Fi network, then scan the QR code inside AirBridge PC using your iPhone Camera or the native SwiftUI iPhone app.
+              Scan the QR code above with your iPhone Camera for instant Safari transfer, or download the SwiftUI Xcode app below to install natively on iPhone.
             </p>
+            <div className="text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300">
+              Status · {connectedPhonesCount > 0 ? 'iPhone paired' : 'Ready to pair'}
+            </div>
           </div>
-          <div className="space-y-1.5">
+
+          <div className="space-y-2.5">
             <div className="font-semibold text-slate-900 dark:text-slate-100">
-              03. Send Both Ways
+              03. Transfer Both Ways
             </div>
             <p className="leading-relaxed">
-              Send photos, 4K videos, and documents straight into <span className="font-mono text-slate-800 dark:text-slate-200">Downloads\AirBridge Transfers</span>, or drop files on Windows to download on iPhone.
+              Stream iPhone photos, 4K videos, and files directly to Windows, or drag &amp; drop Windows files to download on your iPhone.
             </p>
+            {onOpenWorkspace && (
+              <button
+                type="button"
+                onClick={onOpenWorkspace}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0067C0] dark:text-sky-400 bg-[#0067C0]/10 hover:bg-[#0067C0]/15 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <span>Go to Receive &amp; Send</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -193,7 +325,7 @@ export function WindowsAppInstallerView() {
             </div>
 
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Double-click <span className="font-mono text-xs text-slate-800 dark:text-slate-200">Setup-AirBridgePC.bat</span> to open the guided Windows Setup Wizard, choose your install folder, create Desktop &amp; Start Menu shortcuts, and install <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AirBridgePC.exe</span> cleanly with an uninstaller.
+              Double-click <span className="font-mono text-xs text-slate-800 dark:text-slate-200">Setup-AirBridgePC.bat</span> to launch the guided Setup Wizard, select your install folder, create Desktop &amp; Start Menu shortcuts, and install <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AirBridgePC.exe</span> with an uninstaller.
             </p>
 
             <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
@@ -222,9 +354,6 @@ export function WindowsAppInstallerView() {
               <Download className="w-4 h-4" />
               <span>{downloadingZip ? 'Preparing Setup...' : 'Download Windows Setup (.zip)'}</span>
             </button>
-            {downloadStatus && (
-              <p className="text-xs text-slate-600 dark:text-slate-400">{downloadStatus}</p>
-            )}
           </div>
         </section>
 
@@ -237,7 +366,7 @@ export function WindowsAppInstallerView() {
               </div>
               <div>
                 <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Pin to Windows Start Menu & Taskbar
+                  Pin to Windows Start Menu &amp; Taskbar
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Microsoft Edge or Google Chrome · Standalone Window
@@ -246,7 +375,7 @@ export function WindowsAppInstallerView() {
             </div>
 
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Install this workspace directly onto Windows as a native-feeling desktop window with its own taskbar icon, Start Menu entry, and direct folder-save permissions.
+              Install this web app directly onto Windows as a standalone desktop window with its own taskbar icon, Start Menu entry, and direct folder-save permissions.
             </p>
 
             <ol className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400 list-decimal list-inside">
@@ -254,7 +383,7 @@ export function WindowsAppInstallerView() {
               <li>
                 Click the <span className="font-medium text-slate-900 dark:text-slate-200">Install App</span> icon in the address bar (or Menu <span className="font-mono">...</span> → Apps → Install this site as an app).
               </li>
-              <li>Pin AirBridge PC to your Windows Taskbar for one-click iPhone transfers anytime.</li>
+              <li>Pin AirBridge PC to your Windows Taskbar for one-click transfers anytime.</li>
             </ol>
           </div>
 
@@ -300,7 +429,7 @@ export function WindowsAppInstallerView() {
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Includes a clean Apple-native SwiftUI interface with a built-in <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AVFoundation</span> QR scanner, <span className="font-mono text-xs text-slate-800 dark:text-slate-200">PhotosPicker</span> for 4K video and Camera Roll streaming, iCloud/Files picker, <span className="font-semibold text-slate-800 dark:text-slate-200">From PC</span> download inbox, and clipboard notes—built to pair directly with <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AirBridgePC.exe</span> over Wi-Fi.
+            Includes an Apple-native SwiftUI interface with a built-in <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AVFoundation</span> QR scanner, <span className="font-mono text-xs text-slate-800 dark:text-slate-200">PhotosPicker</span> for 4K video and Camera Roll streaming, iCloud/Files picker, <span className="font-semibold text-slate-800 dark:text-slate-200">From PC</span> download inbox, and clipboard notes—built to pair directly with <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AirBridgePC.exe</span> over Wi-Fi.
           </p>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 dark:text-slate-400">

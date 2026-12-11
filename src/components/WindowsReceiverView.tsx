@@ -58,7 +58,7 @@ export function WindowsReceiverView({
   isDark,
   onToggleTheme,
 }: WindowsReceiverViewProps) {
-  const [activeNav, setActiveNav] = useState<NavSection>('receive');
+  const [activeNav, setActiveNav] = useState<NavSection>('windows-app');
   const [copiedCode, setCopiedCode] = useState(false);
   const [previewFile, setPreviewFile] = useState<FileTransferItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -237,6 +237,7 @@ export function WindowsReceiverView({
   };
 
   const navItems: Array<{ id: NavSection; label: string; icon: React.ReactNode; count?: number }> = [
+    { id: 'windows-app', label: 'Setup', icon: <AppWindow className="w-4 h-4" /> },
     { id: 'receive', label: 'Receive Files', icon: <Inbox className="w-4 h-4" /> },
     { id: 'iphone-preview', label: 'Live iPhone UI', icon: <Smartphone className="w-4 h-4" /> },
     {
@@ -251,10 +252,9 @@ export function WindowsReceiverView({
       icon: <Clipboard className="w-4 h-4" />,
       count: notes.length,
     },
-    { id: 'windows-app', label: 'Setup & Apps', icon: <AppWindow className="w-4 h-4" /> },
   ];
 
-  const sectionLabel = navItems.find((n) => n.id === activeNav)?.label || 'Receive Files';
+  const sectionLabel = navItems.find((n) => n.id === activeNav)?.label || 'Setup';
 
   return (
     <div className="min-h-screen flex bg-[#F4F6F9] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
@@ -1038,7 +1038,17 @@ export function WindowsReceiverView({
             </div>
           )}
 
-          {activeNav === 'windows-app' && <WindowsAppInstallerView />}
+          {activeNav === 'windows-app' && (
+            <WindowsAppInstallerView
+              code={code}
+              pairUrl={pairUrl}
+              connectedPhonesCount={connectedPhones.length}
+              directoryName={directoryHandle?.name ?? null}
+              onChooseFolder={() => void chooseWindowsFolder()}
+              onOpenWorkspace={() => setActiveNav('receive')}
+              onOpenIphonePreview={() => setActiveNav('iphone-preview')}
+            />
+          )}
         </main>
       </div>
 

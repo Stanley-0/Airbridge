@@ -4,15 +4,11 @@ AirBridge PC is a wireless bidirectional file transfer application between your 
 
 ---
 
-## Live App & Download
+## Live Version
 
-- **Open Live Web App (Development Preview)**: [Launch AirBridge PC](https://ais-dev-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app) — Open in Windows Edge/Chrome (or click **Install App** in the address bar to pin as a standalone Windows desktop app).
-- **Direct Windows `.zip` Download (Live Preview Server)**: [Download AirBridge-Windows-Receiver.zip](https://ais-dev-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app/downloads/AirBridge-Windows-Receiver.zip)
-- **Direct SwiftUI iPhone `.zip` Download (Live Preview Server)**: [Download AirBridge-iPhone-SwiftUI.zip](https://ais-dev-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app/downloads/AirBridge-iPhone-SwiftUI.zip)
-- **Download from GitHub (`.zip`)**:
-  - Windows App: [AirBridge-Windows-Receiver.zip](./public/downloads/AirBridge-Windows-Receiver.zip?raw=true)
-  - SwiftUI iPhone App: [AirBridge-iPhone-SwiftUI.zip](./public/downloads/AirBridge-iPhone-SwiftUI.zip?raw=true)  
-  *(If you have published/shared the app in AI Studio, the public shared URL is `https://ais-pre-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app`. If your project is hosted on GitHub, replace `<your-username>/<your-repo>` with your GitHub repo path: `https://github.com/<your-username>/<your-repo>/raw/main/public/downloads/AirBridge-Windows-Receiver.zip`)*
+- **Web Version (Setup & File Transfer App)**: [Open AirBridge PC Web Version](https://ais-dev-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app)
+- **Setup Version (Windows Setup Wizard `.zip`)**: [Download AirBridge Windows Setup (.zip)](https://ais-dev-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app/downloads/AirBridge-Windows-Receiver.zip)
+- **iPhone SwiftUI Version (`.zip`)**: [Download AirBridge SwiftUI iPhone App (.zip)](https://ais-dev-m2goqcx4vkjinn4dufg3ba-202479436807.europe-west1.run.app/downloads/AirBridge-iPhone-SwiftUI.zip)
 
 **What's inside `AirBridge-Windows-Receiver.zip`:**
 - `Setup-AirBridgePC.bat` & `AirBridgeSetup.cs` — **Windows Setup Wizard**: Installs `AirBridgePC.exe` into `%LOCALAPPDATA%\Programs\AirBridgePC`, creates Start Menu & Desktop shortcuts, generates `Uninstall-AirBridgePC.bat`, and launches the app with zero Admin elevation required.
@@ -87,7 +83,7 @@ AirBridge PC is a wireless bidirectional file transfer application between your 
 - `server.ts` — Express server, WebSocket hub (`/ws`), streaming file endpoints (`/api/sessions/:code/*`), and `.zip` packagers (`/api/windows-companion.zip`, `/api/ios-swiftui-app.zip`).
 - `src/App.tsx` — Mode router (Windows PC Receiver vs. iPhone Sender), pairing code registration, and theme persistence.
 - `src/hooks/usePairingSession.ts` — WebSocket client with automatic reconnection, session state sync, and Windows File System Access API folder writing.
-- `src/components/WindowsReceiverView.tsx` — Desktop receiver workspace (`Receive Files`, `Received Library`, `Clipboard Bridge`, `Windows Desktop App`).
+- `src/components/WindowsReceiverView.tsx` — Desktop workspace (`Setup`, `Receive Files`, `Live iPhone UI`, `Received Library`, `Clipboard Bridge`).
 - `src/components/IphoneSenderView.tsx` — Touch-friendly bidirectional iPhone web view (`Send to PC`, `From PC`, `Notes`).
 - `src/components/WindowsAppInstallerView.tsx` — Windows PWA install prompt and native Windows + SwiftUI iPhone `.zip` downloads.
 - `src/components/QrCodeBox.tsx` — Vector/canvas QR code generator for pairing links.
