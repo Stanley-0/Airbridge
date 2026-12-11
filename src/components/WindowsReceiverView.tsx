@@ -37,9 +37,10 @@ import {
 } from '../utils/format';
 import { QrCodeBox } from './QrCodeBox';
 import { FilePreviewModal } from './FilePreviewModal';
+import { IphoneSenderView } from './IphoneSenderView';
 import { WindowsAppInstallerView } from './WindowsAppInstallerView';
 
-type NavSection = 'receive' | 'library' | 'clipboard' | 'windows-app';
+type NavSection = 'receive' | 'iphone-preview' | 'library' | 'clipboard' | 'windows-app';
 type LibraryFilter = 'all' | 'image' | 'video' | 'document' | 'other';
 
 interface WindowsReceiverViewProps {
@@ -237,6 +238,7 @@ export function WindowsReceiverView({
 
   const navItems: Array<{ id: NavSection; label: string; icon: React.ReactNode; count?: number }> = [
     { id: 'receive', label: 'Receive Files', icon: <Inbox className="w-4 h-4" /> },
+    { id: 'iphone-preview', label: 'Live iPhone UI', icon: <Smartphone className="w-4 h-4" /> },
     {
       id: 'library',
       label: 'Received Library',
@@ -249,7 +251,7 @@ export function WindowsReceiverView({
       icon: <Clipboard className="w-4 h-4" />,
       count: notes.length,
     },
-    { id: 'windows-app', label: 'Windows Desktop App', icon: <AppWindow className="w-4 h-4" /> },
+    { id: 'windows-app', label: 'Setup & Apps', icon: <AppWindow className="w-4 h-4" /> },
   ];
 
   const sectionLabel = navItems.find((n) => n.id === activeNav)?.label || 'Receive Files';
@@ -928,6 +930,110 @@ export function WindowsReceiverView({
                     ))}
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {activeNav === 'iphone-preview' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-5 flex justify-center">
+                <div className="w-full max-w-[390px] h-[720px] rounded-[2.5rem] border-[6px] border-slate-900 dark:border-slate-700 bg-black overflow-hidden shadow-xl">
+                  <IphoneSenderView
+                    initialCode={code}
+                    onSwitchToPc={() => setActiveNav('receive')}
+                    embedded
+                  />
+                </div>
+              </div>
+
+              <div className="lg:col-span-7 space-y-5">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                        Interactive iPhone Companion
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Live SwiftUI-styled iPhone interface paired to session {code}. Files you send here appear on your Windows PC immediately.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => pcFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Send to iPhone</span>
+                    </button>
+                  </div>
+
+                  <div className="pt-4 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">Session Code</div>
+                      <div className="text-base font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
+                        {code}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">Transferred</div>
+                      <div className="text-base font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
+                        {transfers.length} files
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">Shared Notes</div>
+                      <div className="text-base font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
+                        {notes.length}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                  <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Recent Session Activity
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setActiveNav('windows-app')}
+                      className="text-xs font-medium text-[#0067C0] dark:text-sky-400 hover:underline cursor-pointer"
+                    >
+                      Download Native Setup &amp; Xcode Project
+                    </button>
+                  </div>
+
+                  {transfers.length === 0 ? (
+                    <div className="px-6 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                      Try tapping Photos &amp; Videos or Files &amp; Docs inside the iPhone screen on the left, or click Send to iPhone above.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {transfers.slice(0, 6).map((file) => (
+                        <div key={file.id} className="px-6 py-3.5 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {renderFileThumb(file)}
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                                {file.name}
+                              </div>
+                              <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                {formatBytes(file.size)} · {file.senderRole === 'pc' ? 'PC -> iPhone' : 'iPhone -> PC'}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void triggerDownloadFile(file)}
+                            className="px-3 py-1.5 text-xs font-medium text-[#0067C0] dark:text-sky-400 hover:bg-[#0067C0]/10 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import JSZip from 'jszip';
-import { AppWindow, Check, Download, FolderDown, ShieldCheck, Terminal, Wifi } from 'lucide-react';
+import { AppWindow, Check, Download, FolderDown, QrCode, ShieldCheck, Smartphone, Terminal, Wifi } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -29,6 +29,8 @@ export function WindowsAppInstallerView() {
   const [installedNotice, setInstalledNotice] = useState(false);
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
+  const [downloadingIosZip, setDownloadingIosZip] = useState(false);
+  const [iosDownloadStatus, setIosDownloadStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -92,19 +94,88 @@ export function WindowsAppInstallerView() {
     }
   };
 
+  const handleDownloadIosSwiftZip = async () => {
+    setDownloadingIosZip(true);
+    setIosDownloadStatus(null);
+    try {
+      let blob: Blob | null = null;
+      for (const endpoint of ['/api/ios-swiftui-app.zip', '/downloads/AirBridge-iPhone-SwiftUI.zip']) {
+        try {
+          const res = await fetch(endpoint);
+          if (res.ok && res.headers.get('content-type')?.includes('zip')) {
+            blob = await res.blob();
+            break;
+          }
+        } catch {
+          // Try next fallback
+        }
+      }
+      if (!blob) {
+        setIosDownloadStatus('Could not download SwiftUI project archive.');
+        return;
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = 'AirBridge-iPhone-SwiftUI.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 3000);
+      setIosDownloadStatus('AirBridge-iPhone-SwiftUI.zip download started.');
+    } catch {
+      setIosDownloadStatus('Could not download package. Check your browser download permissions.');
+    } finally {
+      setDownloadingIosZip(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 text-balance">
-          Run AirBridge PC as a Dedicated Windows App
+          AirBridge Setup &amp; Native Installers
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl leading-relaxed">
-          Use AirBridge right inside a standalone Windows 10/11 desktop window, or download the local-Wi-Fi Windows Receiver package to transfer gigabytes over your home router directly into your Downloads folder.
+          Install AirBridge PC onto Windows using the Setup Wizard, open the SwiftUI iPhone companion in Xcode, or pin this workspace as a standalone desktop window.
         </p>
       </div>
 
+      {/* 3-Step Setup Guide */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-4">
+          Local Wi-Fi Setup Steps
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs text-slate-600 dark:text-slate-400">
+          <div className="space-y-1.5">
+            <div className="font-semibold text-slate-900 dark:text-slate-100">
+              01. Run Windows Setup
+            </div>
+            <p className="leading-relaxed">
+              Download the Windows Setup bundle below, extract it, and double-click <span className="font-mono text-slate-800 dark:text-slate-200">Setup-AirBridgePC.bat</span> to install <span className="font-mono text-slate-800 dark:text-slate-200">AirBridgePC.exe</span> with Start Menu &amp; Desktop shortcuts.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <div className="font-semibold text-slate-900 dark:text-slate-100">
+              02. Pair Your iPhone
+            </div>
+            <p className="leading-relaxed">
+              Connect your iPhone and PC to the same Wi-Fi network, then scan the QR code inside AirBridge PC using your iPhone Camera or the native SwiftUI iPhone app.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <div className="font-semibold text-slate-900 dark:text-slate-100">
+              03. Send Both Ways
+            </div>
+            <p className="leading-relaxed">
+              Send photos, 4K videos, and documents straight into <span className="font-mono text-slate-800 dark:text-slate-200">Downloads\AirBridge Transfers</span>, or drop files on Windows to download on iPhone.
+            </p>
+          </div>
+        </div>
+      </section>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-        {/* Option 1: Standalone Local-Wi-Fi Windows Receiver (.zip) */}
+        {/* Option 1: Windows Setup Wizard + Native Desktop App (.zip) */}
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-3 mb-4">
@@ -113,30 +184,30 @@ export function WindowsAppInstallerView() {
               </div>
               <div>
                 <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Windows Local-Wi-Fi Receiver (.zip)
+                  Windows Setup Wizard (.zip)
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Windows 10 & Windows 11 · Zero dependencies
+                  Windows 10 &amp; Windows 11 · Includes Setup-AirBridgePC.bat
                 </p>
               </div>
             </div>
 
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Downloads a lightweight, inspectable PowerShell and batch launcher (<span className="font-mono text-xs text-slate-800 dark:text-slate-200">Start-AirBridge.bat</span>). Double-clicking it starts a local receiver on your PC that saves iPhone files straight into <span className="font-mono text-xs text-slate-800 dark:text-slate-200">%USERPROFILE%\Downloads\AirBridge Transfers</span>.
+              Double-click <span className="font-mono text-xs text-slate-800 dark:text-slate-200">Setup-AirBridgePC.bat</span> to open the guided Windows Setup Wizard, choose your install folder, create Desktop &amp; Start Menu shortcuts, and install <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AirBridgePC.exe</span> cleanly with an uninstaller.
             </p>
 
             <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
               <div className="flex items-center gap-2.5">
                 <Wifi className="w-4 h-4 text-[#0067C0] shrink-0" />
-                <span>Full local Wi-Fi transfer speed without internet upload limits</span>
+                <span>Two-way local Wi-Fi transfers: iPhone → PC and PC → iPhone</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <FolderDown className="w-4 h-4 text-[#0067C0] shrink-0" />
-                <span>Writes incoming photos and 4K videos directly to your Windows disk</span>
+                <span>Installs to LocalAppData with Start Menu shortcut &amp; uninstaller</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-[#0067C0] shrink-0" />
-                <span>Plain-text PowerShell script using built-in Windows .NET HttpListener</span>
+                <span>No Admin rights required · Includes portable launcher &amp; C# source</span>
               </div>
             </div>
           </div>
@@ -149,7 +220,7 @@ export function WindowsAppInstallerView() {
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap min-h-[42px] cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              <span>{downloadingZip ? 'Preparing Zip...' : 'Download Windows Receiver (.zip)'}</span>
+              <span>{downloadingZip ? 'Preparing Setup...' : 'Download Windows Setup (.zip)'}</span>
             </button>
             {downloadStatus && (
               <p className="text-xs text-slate-600 dark:text-slate-400">{downloadStatus}</p>
@@ -210,6 +281,59 @@ export function WindowsAppInstallerView() {
           </div>
         </section>
       </div>
+
+      {/* Option 3: Native iPhone SwiftUI App (.zip) */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+        <div className="space-y-3 max-w-2xl">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-[#0067C0]/10 text-[#0067C0] dark:text-sky-400 flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Native SwiftUI iPhone App (.zip)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                iOS 16+ · Complete Xcode project (AirBridgeiOS.xcodeproj)
+              </p>
+            </div>
+          </div>
+
+          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            Includes a clean Apple-native SwiftUI interface with a built-in <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AVFoundation</span> QR scanner, <span className="font-mono text-xs text-slate-800 dark:text-slate-200">PhotosPicker</span> for 4K video and Camera Roll streaming, iCloud/Files picker, <span className="font-semibold text-slate-800 dark:text-slate-200">From PC</span> download inbox, and clipboard notes—built to pair directly with <span className="font-mono text-xs text-slate-800 dark:text-slate-200">AirBridgePC.exe</span> over Wi-Fi.
+          </p>
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <QrCode className="w-3.5 h-3.5 text-[#0067C0]" />
+              <span>Built-in QR Scanner</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Wifi className="w-3.5 h-3.5 text-[#0067C0]" />
+              <span>Direct Local Wi-Fi Transfer</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <FolderDown className="w-3.5 h-3.5 text-[#0067C0]" />
+              <span>Ready to open in Xcode</span>
+            </span>
+          </div>
+        </div>
+
+        <div className="shrink-0 space-y-2">
+          <button
+            type="button"
+            onClick={() => void handleDownloadIosSwiftZip()}
+            disabled={downloadingIosZip}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0067C0] hover:bg-[#005A9E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap min-h-[42px] cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>{downloadingIosZip ? 'Preparing Zip...' : 'Download SwiftUI iPhone App (.zip)'}</span>
+          </button>
+          {iosDownloadStatus && (
+            <p className="text-xs text-slate-600 dark:text-slate-400">{iosDownloadStatus}</p>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
