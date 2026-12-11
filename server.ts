@@ -1125,46 +1125,35 @@ echo Starting AirBridge Local Wi-Fi Receiver...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0AirBridge-Local-Receiver.ps1"
 if errorlevel 1 pause
 `;
-    const readmeText = `AirBridge PC — Windows Setup Wizard & Local-Wi-Fi Transfer Suite
-================================================================
+    const readmeText = `AirBridge PC — Native Windows Local-Wi-Fi Transfer App
+======================================================
 
-OPTION A (Recommended): Full Windows Setup Wizard (Setup-AirBridgePC.bat)
--------------------------------------------------------------------------
+OPTION A (Recommended): Native Windows Desktop App (Launch-AirBridgePC-App.bat)
+---------------------------------------------------------------------------------
 1. Extract this entire folder anywhere on your Windows 10 or Windows 11 PC.
    (Keep all extracted files together in the same folder.)
-2. Double-click "Setup-AirBridgePC.bat".
-   - Opens the AirBridge PC Setup Wizard GUI.
-   - Installs "AirBridgePC.exe" into %LOCALAPPDATA%\\Programs\\AirBridgePC
-     (customizable install path, no Admin elevation required).
-   - Creates Start Menu & Desktop shortcuts plus "Uninstall-AirBridgePC.bat".
-3. Scan the QR code inside AirBridgePC.exe with your iPhone Camera (or the
-   SwiftUI AirBridge iOS app) on the same Wi-Fi network:
+2. Double-click "Launch-AirBridgePC-App.bat".
+   - Compiles and launches "AirBridgePC.exe" directly on your PC.
+   - Displays a native QR code and your local Wi-Fi URL.
+3. Scan the QR code inside AirBridgePC.exe with your iPhone Camera on the
+   same Wi-Fi network:
    - iPhone -> PC: Tap "Photos & Videos" or "Files & Docs" on your iPhone
      to save directly into %USERPROFILE%\\Downloads\\AirBridge Transfers.
    - PC -> iPhone: Drag & drop files onto AirBridgePC.exe or click
      "Send Files to iPhone", then open the "From PC" tab on your iPhone.
 
-OPTION B: Portable Launch (No Install)
---------------------------------------
-- Double-click "Launch-AirBridgePC-App.bat" to run AirBridgePC.exe directly
-  from the extracted folder, or double-click "Start-AirBridge.bat" to run the
-  PowerShell browser-based receiver (AirBridge-Local-Receiver.ps1).
+OPTION B: PowerShell Browser Receiver (Start-AirBridge.bat)
+-----------------------------------------------------------
+- Double-click "Start-AirBridge.bat" to run the zero-dependency PowerShell
+  local-Wi-Fi server (AirBridge-Local-Receiver.ps1) on port 8787.
 
 Note: If Windows Defender Firewall prompts on first launch, allow Private Networks
 so your iPhone can reach your PC over local Wi-Fi.
 `;
 
     const winAppDir = path.resolve(process.cwd(), 'windows-app');
-    const setupBat = path.join(winAppDir, 'Setup-AirBridgePC.bat');
-    const setupCs = path.join(winAppDir, 'AirBridgeSetup.cs');
     const launchAppBat = path.join(winAppDir, 'Launch-AirBridgePC-App.bat');
     const winAppCs = path.join(winAppDir, 'AirBridgePC.cs');
-    if (fs.existsSync(setupBat)) {
-      zip.file('Setup-AirBridgePC.bat', fs.readFileSync(setupBat));
-    }
-    if (fs.existsSync(setupCs)) {
-      zip.file('AirBridgeSetup.cs', fs.readFileSync(setupCs));
-    }
     if (fs.existsSync(launchAppBat)) {
       zip.file('Launch-AirBridgePC-App.bat', fs.readFileSync(launchAppBat));
     }
@@ -1183,34 +1172,6 @@ so your iPhone can reach your PC over local Wi-Fi.
     const buffer = await zip.generateAsync({ type: 'nodebuffer' });
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', 'attachment; filename="AirBridge-Windows-Receiver.zip"');
-    res.send(buffer);
-  });
-
-  // Downloadable Native iOS SwiftUI Companion Project (.zip)
-  app.get('/api/ios-swiftui-app.zip', async (_req, res) => {
-    const iosRoot = path.resolve(process.cwd(), 'ios-app', 'AirBridgeiOS');
-    if (!fs.existsSync(iosRoot)) {
-      res.status(404).json({ error: 'SwiftUI iOS source directory not found.' });
-      return;
-    }
-
-    const zip = new JSZip();
-    const appendDir = (dir: string, zipPrefix: string) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        const rel = `${zipPrefix}/${entry.name}`;
-        if (entry.isDirectory()) {
-          appendDir(full, rel);
-        } else if (entry.isFile()) {
-          zip.file(rel, fs.readFileSync(full));
-        }
-      }
-    };
-    appendDir(iosRoot, 'AirBridgeiOS');
-
-    const buffer = await zip.generateAsync({ type: 'nodebuffer' });
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="AirBridge-iPhone-SwiftUI.zip"');
     res.send(buffer);
   });
 

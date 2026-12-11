@@ -338,7 +338,7 @@ export function IphoneSenderView({
 
         {activeTab === 'files' && (
           <div className="space-y-4">
-            {/* SwiftUI-inspired dual quick-pick tiles */}
+            {/* Dual quick-pick tiles */}
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
